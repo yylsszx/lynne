@@ -25,6 +25,13 @@ with sync_playwright() as pw:
     page.wait_for_timeout(8000)
     page.screenshot(path=f"{OUT}/screenshot-web.png", timeout=180000)
 
+    # GitHub refuses to be embedded; through the built-in proxy it opens like a normal site
+    address.fill("https://github.com")
+    address.press("Enter")
+    page.wait_for_function("!document.querySelector('iframe') || document.querySelector('iframe').contentDocument.querySelector('h1, h2')", timeout=300000)
+    page.wait_for_timeout(20000)
+    page.screenshot(path=f"{OUT}/screenshot-github.png", timeout=180000)
+
     page.locator('button[aria-label="Lynne 菜单"]').click(no_wait_after=True)
     page.wait_for_timeout(30000)
     page.screenshot(path=f"{OUT}/screenshot-menu.png", timeout=180000)
@@ -38,4 +45,4 @@ with sync_playwright() as pw:
     mp.screenshot(path=f"{OUT}/screenshot-mobile.png", timeout=180000)
     mobile.close()
     browser.close()
-print("saved 4 screenshots to", OUT)
+print("saved 5 screenshots to", OUT)
