@@ -2,7 +2,7 @@
 
 > 一个住在网页里的浏览器。温馨、浅色复古，界面是 Liquid Glass 画出来的玻璃。
 
-在线版：<https://lynne.pages.dev>（Cloudflare Pages）
+在线版：<https://lynne-bvb.pages.dev>（Cloudflare Pages；`lynne.pages.dev` 已被占用，所以分配到了这个子域名）
 
 ![Lynne 开始页](docs/screenshot-start.png)
 
@@ -55,7 +55,9 @@ python3 tests/serve_dist.py      # 用 Cloudflare Pages 的响应头伺服 dist/
 python3 tests/flow.py http://127.0.0.1:4173 /tmp/lynne-shots
 ```
 
-`tests/flow.py` 用 headless Chromium（Playwright）走一遍完整流程：输入网址、页内跳转与后退、跨站跳转、停止载入、防嵌入脚本、禁止嵌入的网站、收藏、缩放、标签页、菜单、历史、设置、关于、快捷键、会话恢复、手机宽度；每一步截图并断言，最后汇总控制台错误。
+`tests/flow.py` 用 headless Chromium（Playwright）走一遍完整流程：输入网址、页内跳转与后退、跨站跳转、停止载入、防嵌入脚本、禁止嵌入的网站、收藏、缩放、标签页、菜单、历史、设置、关于、快捷键、会话恢复、手机宽度；每一步截图并断言，最后汇总控制台错误（引擎读取跨域图标副本被拒、沙箱拦下顶层跳转这类预期内的噪音单独计数）。
+
+对线上站点跑 `python3 tests/flow.py https://lynne-bvb.pages.dev /tmp/shots --live`：公网 https 页面不能嵌入 localhost（Chromium 的本地网络访问限制），所以只跑不依赖本地测试站的部分。`tests/screenshots.py <url> <目录>` 生成 README 里的截图。
 
 `tests/probe_iframe.py` 和 `tests/probe_load.py` 是开发时用来摸清 Chromium 对跨域 iframe 的行为的实验。
 
@@ -69,6 +71,8 @@ Cloudflare Pages，Direct Upload：
 npm run build
 CLOUDFLARE_API_TOKEN=… CLOUDFLARE_ACCOUNT_ID=… npx wrangler pages deploy dist --project-name=lynne
 ```
+
+第一次要先建项目：`npx wrangler pages project create lynne --production-branch main --force`（wrangler 4.177 会把 Pages 交给 Workers 处理而失败，`--force` 直接建在 Cloudflare Pages 上；之后部署不要再带 `--force`）。
 
 `public/_headers` 会被一并上传：`index.html` 不缓存、带哈希的资源长期缓存，以及 nosniff / Referrer-Policy / Permissions-Policy / CSP 等安全头。
 

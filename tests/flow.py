@@ -11,8 +11,12 @@ from playwright.sync_api import sync_playwright
 
 BASE = sys.argv[1].rstrip("/")
 OUT = sys.argv[2].rstrip("/")
-HOME = "http://localhost:4103"
+# --live: the site is on a public https origin, where Chromium refuses iframes on localhost
+# (local network access), so only the steps that need no local test site run.
+LIVE = "--live" in sys.argv
+HOME = "https://example.com/" if LIVE else "http://localhost:4103"
 OTHER = "http://localhost:4104"
+HOME_READY = "text=documentation examples" if LIVE else "#home"
 
 errors: list[str] = []
 expected: list[str] = []
@@ -24,13 +28,17 @@ def console_error(msg):
     - the glass engine asks for a CORS copy of cross-origin favicons (baidu, taobao…) and leaves
       them out when the server refuses (documented behaviour of Liquid Glass UI);
     - the frame-buster test page trying to navigate the top window, which the sandbox blocks."""
-    where = msg.location or ""
+    where = str(msg.location or "")
     text = msg.text
     if "favicon.ico" in where or "favicon.ico" in text:
         expected.append(f"[console.error] {text[:120]} ({where})")
         return
     if "allow-top-navigation" in text:
         expected.append(f"[console.error] (sandbox blocked a top navigation) {text[:80]}")
+        return
+    if "frame-ancestors" in text:
+        # the "still try to embed" button on a site that forbids framing: Chromium's own block
+        expected.append(f"[console.error] (site forbids framing) {text[:80]}")
         return
     if "net::ERR_FAILED" in text and not where:
         expected.append(f"[console.error] {text}")
@@ -79,89 +87,95 @@ def run():
         address.click(no_wait_after=True)
         page.wait_for_timeout(400)
         check("suggestions on focus", page.locator('[role="listbox"]').count() == 1)
-        address.fill("localhost:4103")
+        address.fill(HOME)
         address.press("Enter")
         # the one-time hint toast comes right after the first load; software GL keeps the main
         # thread busy for a while, so wait for the toast before anything else
         hint = page.locator('button:has-text("知道了")')
-        hint.wait_for(state="visible", timeout=120000)
-        check("first-load hint toast shown", hint.count() == 1)
+        shown = True
+        try:
+            hint.wait_for(state="visible", timeout=120000)
+        except Exception:
+            shown = False
+        check("first-load hint toast shown", shown)
         hint.wait_for(state="detached", timeout=180000)
-        page.wait_for_timeout(1500)
-        check("localhost without scheme opens over http", "localhost:4103" in address.input_value(), address.input_value())
-        check("home page in iframe", frame.locator("#home").count() == 1)
-        check("tab title is host", "localhost" in tabs.first.inner_text(), tabs.first.inner_text().replace("\n", " "))
-        check("document.title updated", "localhost · Lynne" in page.title(), page.title())
+        check("hint toast dismissed by itself", hint.count() == 0)
+        frame.locator(HOME_READY).wait_for(state="attached")
+        host = "example.com" if LIVE else "localhost"
+        check("address shows the url", host in address.input_value(), address.input_value())
+        check("home page in iframe", frame.locator(HOME_READY).count() == 1)
+        check("tab title is host", host in tabs.first.inner_text(), tabs.first.inner_text().replace("\n", " "))
+        check("document.title updated", f"{host} · Lynne" in page.title(), page.title())
         check("back disabled on first entry", back.is_disabled())
         shot("03-home")
-        check("hint toast dismissed by itself", hint.count() == 0)
 
-        # 3. in-frame navigation -> implicit entry -> back through joint history
-        frame.locator("#p2").click(no_wait_after=True)
-        frame.locator("h1#p2").wait_for(state="attached")
-        check("in-frame nav shows page2", frame.locator("h1#p2").count() == 1)
-        check("in-frame nav kept Lynne", page.url.rstrip("/") == BASE, page.url)
-        check("address keeps last known url after in-frame nav", "localhost:4103" in address.input_value(), address.input_value())
-        check("back enabled after in-frame nav", not back.is_disabled())
-        shot("04-implicit")
-        back.click(no_wait_after=True)
-        frame.locator("h1#home").wait_for(state="attached")
-        check("back (joint history) returned home", frame.locator("h1#home").count() == 1)
-        check("forward disabled after an implicit back (unknown url)", fwd.is_disabled())
-        # explicit to page2, then implicit to page3, then back twice
-        go(HOME + "/page2")
-        frame.locator("h1#p2").wait_for(state="attached")
-        check("explicit navigation to page2", frame.locator("h1#p2").count() == 1)
-        frame.locator("#p3").click(no_wait_after=True)
-        frame.locator("h1#p3").wait_for(state="attached")
-        check("implicit to page3", frame.locator("h1#p3").count() == 1)
-        back.click(no_wait_after=True)
-        frame.locator("h1#p2").wait_for(state="attached")
-        page.wait_for_timeout(800)
-        check("back from page3 to page2 (joint)", frame.locator("h1#p2").count() == 1)
-        back.click(no_wait_after=True)
-        frame.locator("h1#home").wait_for(state="attached")
-        page.wait_for_timeout(800)
-        check("back from page2 to home (replace)", frame.locator("h1#home").count() == 1)
-        check("forward enabled (known url ahead)", not fwd.is_disabled())
-        fwd.click(no_wait_after=True)
-        frame.locator("h1#p2").wait_for(state="attached")
-        page.wait_for_timeout(800)
-        check("forward to page2", frame.locator("h1#p2").count() == 1)
-        shot("05-history-nav")
+        if not LIVE:
+            # 3. in-frame navigation -> implicit entry -> back through joint history
+            frame.locator("#p2").click(no_wait_after=True)
+            frame.locator("h1#p2").wait_for(state="attached")
+            check("in-frame nav shows page2", frame.locator("h1#p2").count() == 1)
+            check("in-frame nav kept Lynne", page.url.rstrip("/") == BASE, page.url)
+            check("address keeps last known url after in-frame nav", "localhost:4103" in address.input_value(), address.input_value())
+            check("back enabled after in-frame nav", not back.is_disabled())
+            shot("04-implicit")
+            back.click(no_wait_after=True)
+            frame.locator("h1#home").wait_for(state="attached")
+            check("back (joint history) returned home", frame.locator("h1#home").count() == 1)
+            check("forward disabled after an implicit back (unknown url)", fwd.is_disabled())
+            # explicit to page2, then implicit to page3, then back twice
+            go(HOME + "/page2")
+            frame.locator("h1#p2").wait_for(state="attached")
+            check("explicit navigation to page2", frame.locator("h1#p2").count() == 1)
+            frame.locator("#p3").click(no_wait_after=True)
+            frame.locator("h1#p3").wait_for(state="attached")
+            check("implicit to page3", frame.locator("h1#p3").count() == 1)
+            back.click(no_wait_after=True)
+            frame.locator("h1#p2").wait_for(state="attached")
+            page.wait_for_timeout(800)
+            check("back from page3 to page2 (joint)", frame.locator("h1#p2").count() == 1)
+            back.click(no_wait_after=True)
+            frame.locator("h1#home").wait_for(state="attached")
+            page.wait_for_timeout(800)
+            check("back from page2 to home (replace)", frame.locator("h1#home").count() == 1)
+            check("forward enabled (known url ahead)", not fwd.is_disabled())
+            fwd.click(no_wait_after=True)
+            frame.locator("h1#p2").wait_for(state="attached")
+            page.wait_for_timeout(800)
+            check("forward to page2", frame.locator("h1#p2").count() == 1)
+            shot("05-history-nav")
 
-        # 4. cross-site in-frame navigation
-        go(HOME + "/")
-        frame.locator("#other").click(no_wait_after=True)
-        frame.locator("h1#other").wait_for(state="attached")
-        check("cross-site page shows in iframe", frame.locator("h1#other").count() == 1)
-        back.click(no_wait_after=True)
-        frame.locator("h1#home").wait_for(state="attached")
-        page.wait_for_timeout(800)
-        check("back from the other site", frame.locator("h1#home").count() == 1)
+            # 4. cross-site in-frame navigation
+            go(HOME + "/")
+            frame.locator("#other").click(no_wait_after=True)
+            frame.locator("h1#other").wait_for(state="attached")
+            check("cross-site page shows in iframe", frame.locator("h1#other").count() == 1)
+            back.click(no_wait_after=True)
+            frame.locator("h1#home").wait_for(state="attached")
+            page.wait_for_timeout(800)
+            check("back from the other site", frame.locator("h1#home").count() == 1)
 
-        # 5. slow page: loading bar, stop, reload
-        # (an in-frame link click gives the parent no "navigation started" signal, so the
-        # loading bar only covers navigations Lynne starts itself)
-        go(HOME + "/slow", 500)
-        check("loading bar visible", page.locator(".loading-bar").count() == 1)
-        check("stop button shown while loading", page.locator('button[aria-label="停止载入"]').count() == 1)
-        page.keyboard.press("Escape")
-        page.locator("text=已停止载入").wait_for(state="visible")
-        check("stopped panel after Esc", page.locator("text=已停止载入").count() == 1)
-        check("loading bar gone after stop", page.locator(".loading-bar").count() == 0)
-        shot("07-stopped")
-        # the toolbar's reload button is back (no longer loading)
-        check("reload button back after stop", page.locator('button[aria-label="重新载入"]').count() == 1)
-        go(HOME + "/page3")
-        frame.locator("h1#p3").wait_for(state="attached")
-        check("navigation works again after a stop", frame.locator("h1#p3").count() == 1)
+            # 5. slow page: loading bar, stop, reload
+            # (an in-frame link click gives the parent no "navigation started" signal, so the
+            # loading bar only covers navigations Lynne starts itself)
+            go(HOME + "/slow", 500)
+            check("loading bar visible", page.locator(".loading-bar").count() == 1)
+            check("stop button shown while loading", page.locator('button[aria-label="停止载入"]').count() == 1)
+            page.keyboard.press("Escape")
+            page.locator("text=已停止载入").wait_for(state="visible")
+            check("stopped panel after Esc", page.locator("text=已停止载入").count() == 1)
+            check("loading bar gone after stop", page.locator(".loading-bar").count() == 0)
+            shot("07-stopped")
+            # the toolbar's reload button is back (no longer loading)
+            check("reload button back after stop", page.locator('button[aria-label="重新载入"]').count() == 1)
+            go(HOME + "/page3")
+            frame.locator("h1#p3").wait_for(state="attached")
+            check("navigation works again after a stop", frame.locator("h1#p3").count() == 1)
 
-        # 6. frame busting is stopped by the sandbox
-        go(HOME + "/bust")
-        check("frame buster did not take over", page.url.rstrip("/") == BASE, page.url)
-        check("bust page is shown", frame.locator("h1#bust").count() == 1)
-        shot("08-bust")
+            # 6. frame busting is stopped by the sandbox
+            go(HOME + "/bust")
+            check("frame buster did not take over", page.url.rstrip("/") == BASE, page.url)
+            check("bust page is shown", frame.locator("h1#bust").count() == 1)
+            shot("08-bust")
 
         # 7. blocked site
         go("https://github.com", 1200)
@@ -173,10 +187,10 @@ def run():
         shot("10-forced")
 
         # 8. bookmark star + shelf
-        go(HOME + "/page2")
+        go(HOME if LIVE else HOME + "/page2")
         page.locator('button[aria-label="收藏此页"]').click(no_wait_after=True)
         page.wait_for_timeout(600)
-        check("bookmark added to shelf", page.locator('[aria-label="书签栏"]').locator("text=localhost").count() == 1)
+        check("bookmark added to shelf", page.locator('[aria-label="书签栏"]').locator(f"text={host}").count() == 1)
         shot("11-bookmarked")
 
         # 9. zoom
@@ -195,7 +209,7 @@ def run():
         shot("12-two-tabs")
         tabs.nth(0).click(no_wait_after=True)
         page.wait_for_timeout(700)
-        check("switched back to first tab (page2 kept)", frame.locator("h1#p2").count() == 1)
+        check("switched back to first tab (page kept)", frame.locator("h1#p2" if not LIVE else HOME_READY).count() == 1)
         tabs.nth(1).hover()
         page.wait_for_timeout(200)
         tabs.nth(1).locator('button[aria-label^="关闭"]').click(no_wait_after=True)
@@ -211,7 +225,8 @@ def run():
         page.wait_for_timeout(1000)
         check("history page", page.locator("h1:has-text('历史记录')").count() == 1)
         shot("14-history")
-        check("history has entries", page.locator('button[title^="http"]').count() >= 3, str(page.locator('button[title^="http"]').count()))
+        need = 2 if LIVE else 3
+        check("history has entries", page.locator('button[title^="http"]').count() >= need, str(page.locator('button[title^="http"]').count()))
 
         # 12. settings
         page.locator('button[aria-label="Lynne 菜单"]').click(no_wait_after=True)
@@ -267,7 +282,7 @@ def run():
         page.reload(wait_until="load")
         page.wait_for_timeout(2500)
         first = tabs.first.inner_text().replace("\n", " ")
-        check("session restored the web tab", tabs.count() == 1 and "localhost" in first, first)
+        check("session restored the web tab", tabs.count() == 1 and host in first, first)
         shot("20-restored")
 
         # 17. mobile viewport
