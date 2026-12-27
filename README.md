@@ -6,6 +6,8 @@
 
 ![Lynne 开始页](docs/screenshot-start.png)
 
+![GitHub 通过内置代理打开在 Lynne 里](docs/screenshot-github.png)
+
 ## 它是什么
 
 Lynne 是一个用 React 写的网页应用，长得像一个浏览器：标签页、地址栏、书签栏、历史记录、设置页都在，网页显示在它的页面框里。
