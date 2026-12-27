@@ -97,13 +97,14 @@ export function PageArea(props: Props) {
               <h2 className="mt-5 font-display text-2xl text-ink-900 italic">这个网站不愿意被嵌在别的页面里</h2>
               <p className="mt-3 text-sm leading-relaxed text-ink-500">
                 <span className="font-mono text-ink-700">{hostOf(url)}</span> 通过响应头禁止了被嵌入显示（X-Frame-Options / frame-ancestors），
-                这是网站自己的选择，Lynne 无法绕过。你可以在一个新的窗口里打开它，或者告诉 Lynne 以后不要再提醒。
+                这是网站自己的选择。Lynne 的内置代理可以绕开这个限制（在设置里确认它开着）；
+                也可以在一个新的窗口里打开，或者告诉 Lynne 以后不要再提醒。
               </p>
               <div className="mt-6 flex flex-wrap justify-center gap-2">
                 <GlassButton size="lg" material="tinted" className="bg-peach-400 text-white" icon={<ExternalLink />} onClick={() => props.onOpenExternal(url)}>
                   在新窗口打开
                 </GlassButton>
-                <GlassButton size="lg" onClick={props.onForceEmbed}>仍然试着嵌入</GlassButton>
+                <GlassButton size="lg" onClick={props.onForceEmbed}>用内置代理打开</GlassButton>
                 <GlassButton size="lg" onClick={() => props.onCopyUrl(url)}>复制网址</GlassButton>
               </div>
               <button

@@ -10,7 +10,7 @@ OUT = sys.argv[2].rstrip("/")
 
 with sync_playwright() as pw:
     browser = pw.chromium.launch(args=["--lang=zh-CN"])
-    ctx = browser.new_context(viewport={"width": 1440, "height": 900}, device_scale_factor=2, locale="zh-CN")
+    ctx = browser.new_context(viewport={"width": 1440, "height": 900}, device_scale_factor=2, locale="zh-CN", bypass_csp=True)
     page = ctx.new_page()
     page.set_default_timeout(180000)
     page.goto(BASE + "/", wait_until="load")

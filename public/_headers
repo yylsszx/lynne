@@ -10,6 +10,31 @@
 /assets/*
   Cache-Control: public, max-age=31536000, immutable
 
+# Service Worker 与代理的静态文件：固定文件名，需要每次校验（etag 协商缓存）
+/sw.js
+  Cache-Control: no-cache
+
+/uv.bundle.js
+  Cache-Control: no-cache
+
+/uv.client.js
+  Cache-Control: no-cache
+
+/uv.handler.js
+  Cache-Control: no-cache
+
+/uv.sw.js
+  Cache-Control: no-cache
+
+/uv.config.js
+  Cache-Control: no-cache
+
+/bare-mux/*
+  Cache-Control: no-cache
+
+/bare3/*
+  Cache-Control: no-cache
+
 /*
   X-Content-Type-Options: nosniff
   # 地址栏发起的访问不带 Referer（像在浏览器地址栏里输入网址一样）
@@ -17,5 +42,11 @@
   Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=()
   # Lynne 自己不希望被别的网站嵌入
   X-Frame-Options: SAMEORIGIN
-  # 网页显示在 iframe 里，所以 frame-src *；玻璃引擎会用自己的 CORS 副本读取图标图片，所以 img-src/connect-src 放开
-  Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src * data: blob:; font-src 'self' data:; connect-src *; frame-src *; child-src *; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'
+
+# CSP 只挂在应用文档上。代理的 worker/SW 文件不能带它：
+# bare-mux 的 SharedWorker 要用 Function 构造器装配传输层，CSP script-src 会拦下它。
+/
+  Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src * data: blob:; font-src 'self' data:; connect-src *; frame-src *; child-src *; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'
+
+/index.html
+  Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src * data: blob:; font-src 'self' data:; connect-src *; frame-src *; child-src *; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'

@@ -20,6 +20,10 @@ export interface Tab {
   initialUrl: string | null
   /** 改变它会让 iframe 重新挂载 */
   frameKey: number
+  /** 正在内置代理里显示（iframe 的 src 是 /service/…，页面与 Lynne 同源） */
+  proxied: boolean
+  /** 从同源的代理页面里读到的标题 */
+  title: string | null
   /** 正在显示"该网站不允许嵌入"的说明页 */
   blocked: boolean
   /** 用户按了停止 */
@@ -50,6 +54,8 @@ export function createTab(id: string, kind: TabKind, url: string | null = null, 
     blocked: kind === 'web' && blocked,
     stopped: false,
     zoom: 1,
+    proxied: false,
+    title: null,
     createdAt: at,
   }
 }
@@ -83,15 +89,17 @@ export function canGoForward(tab: Tab): boolean {
 }
 
 export type Action =
-  | { type: 'RESTORE'; tabs: { id: string; kind: TabKind; url: string | null; blocked: boolean }[]; activeIndex: number }
-  | { type: 'NEW_TAB'; id: string; kind: TabKind; url: string | null; blocked: boolean; background: boolean }
+  | { type: 'RESTORE'; tabs: { id: string; kind: TabKind; url: string | null; blocked: boolean; proxied: boolean }[]; activeIndex: number }
+  | { type: 'NEW_TAB'; id: string; kind: TabKind; url: string | null; src: string | null; blocked: boolean; proxied: boolean; background: boolean }
   | { type: 'CLOSE_TAB'; id: string }
   | { type: 'ACTIVATE'; id: string }
-  | { type: 'NAVIGATE_FRESH'; id: string; url: string; blocked: boolean }
-  | { type: 'NAVIGATE_PUSH'; id: string; url: string; blocked: boolean }
+  | { type: 'NAVIGATE_FRESH'; id: string; url: string; src: string | null; blocked: boolean; proxied: boolean }
+  | { type: 'NAVIGATE_PUSH'; id: string; url: string; src: string | null; blocked: boolean; proxied: boolean }
   | { type: 'LOADED'; id: string }
-  | { type: 'IMPLICIT'; id: string }
+  | { type: 'IMPLICIT'; id: string; url: string | null; title?: string | null }
+  | { type: 'META'; id: string; title: string | null }
   | { type: 'STEPPED'; id: string; to: number }
+  | { type: 'REHYDRATE'; id: string; src: string }
   | { type: 'LOADING'; id: string }
   | { type: 'STOPPED'; id: string }
   | { type: 'STOP'; id: string }
@@ -114,7 +122,11 @@ export function reducer(state: BrowserState, action: Action): BrowserState {
     case 'RESTORE': {
       const tabs = action.tabs.map((t) => {
         const tab = createTab(t.id, t.kind, t.url, t.blocked, Date.now())
-        if (t.kind === 'web' && t.url && !t.blocked) tab.loading = true
+        tab.proxied = t.proxied
+        if (t.proxied) {
+          tab.initialUrl = null
+          tab.loading = !!t.url
+        }
         return tab
       })
       const active = tabs[Math.min(Math.max(action.activeIndex, 0), tabs.length - 1)]
@@ -122,6 +134,8 @@ export function reducer(state: BrowserState, action: Action): BrowserState {
     }
     case 'NEW_TAB': {
       const tab = createTab(action.id, action.kind, action.url, action.blocked)
+      tab.proxied = action.proxied
+      if (action.proxied && action.src) tab.initialUrl = action.src
       const at = state.tabs.findIndex((t) => t.id === state.activeId)
       const tabs = [...state.tabs]
       tabs.splice(at < 0 ? tabs.length : at + 1, 0, tab)
@@ -147,10 +161,12 @@ export function reducer(state: BrowserState, action: Action): BrowserState {
         entries: [{ url: action.url, implicit: false }],
         index: 0,
         loading: !action.blocked,
-        initialUrl: action.blocked ? null : action.url,
+        initialUrl: action.blocked ? null : action.src,
         frameKey: t.frameKey + 1,
         blocked: action.blocked,
         stopped: false,
+        proxied: action.proxied,
+        title: null,
       }))
     case 'NAVIGATE_PUSH':
       return patch(state, action.id, (t) => {
@@ -163,6 +179,8 @@ export function reducer(state: BrowserState, action: Action): BrowserState {
           loading: !action.blocked,
           blocked: action.blocked,
           stopped: false,
+          proxied: action.proxied,
+          title: null,
         }
       })
     case 'LOADED':
@@ -170,11 +188,16 @@ export function reducer(state: BrowserState, action: Action): BrowserState {
     case 'IMPLICIT':
       return patch(state, action.id, (t) => {
         if (t.kind !== 'web') return t
-        const entries = [...t.entries.slice(0, t.index + 1), { url: null, implicit: true }]
-        return { ...t, entries, index: entries.length - 1, loading: false, blocked: false, stopped: false }
+        const entries = [...t.entries.slice(0, t.index + 1), { url: action.url, implicit: true }]
+        return { ...t, entries, index: entries.length - 1, loading: false, blocked: false, stopped: false, title: action.title ?? t.title }
       })
+    case 'META':
+      return patch(state, action.id, (t) => ({ ...t, title: action.title ?? t.title }))
     case 'STEPPED':
       return patch(state, action.id, (t) => ({ ...t, index: action.to, loading: true, blocked: false, stopped: false }))
+    // 恢复会话的代理标签页：引擎就绪后把 src 补上（这一次属性更新就是它的首次导航）
+    case 'REHYDRATE':
+      return patch(state, action.id, (t) => (t.initialUrl === null && !t.stopped ? { ...t, initialUrl: action.src, loading: true } : t))
     case 'LOADING':
       return patch(state, action.id, (t) => ({ ...t, loading: true, stopped: false }))
     case 'STOPPED':

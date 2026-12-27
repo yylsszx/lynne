@@ -15,6 +15,8 @@ export interface Settings {
   restoreSession: boolean
   /** 用已知名单拦住禁止嵌入的网站（显示友好的说明页，而不是浏览器的报错页） */
   blockKnown: boolean
+  /** 用内置代理（Ultraviolet + /bare/v3/）打开禁止嵌入的网站 */
+  useProxy: boolean
   /** 用户选择"不再提醒"的站点 */
   allowedHosts: string[]
   /** 用户自己补充的、禁止嵌入的站点 */
@@ -33,6 +35,7 @@ export const DEFAULT_SETTINGS: Settings = {
   showShelf: true,
   restoreSession: true,
   blockKnown: true,
+  useProxy: true,
   allowedHosts: [],
   blockedHosts: [],
   hintSeen: false,

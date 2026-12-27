@@ -59,6 +59,28 @@ class Handler(BaseHTTPRequestHandler):
         port = self.server.server_address[1]
         status, body = 200, b""
         if port == OTHER:
+            if self.path.startswith("/deny"):
+                # 模拟禁止嵌入的网站：XFO + CSP frame-ancestors。直接嵌入会被 Chromium 拦下；
+                # Lynne 的代理取内容时并不在浏览器里嵌入它们，所以能正常显示。
+                raw = """<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>拒绝嵌入的页面</title>
+<style>body{font-family:system-ui;margin:3rem auto;max-width:40rem;color:#333}a{color:#b4593b}</style>
+<h1 id="deny">一个拒绝嵌入的页面</h1>
+<p>如果你能在 Lynne 里看到我，说明代理工作了。</p>
+<p><a id="d2" href="/deny?second=1">第二页（拒绝嵌入的站点内跳转）</a> · <a id="home" href="http://localhost:4103/">回测试站</a></p>
+</body>"""
+                if "second=1" in self.path:
+                    raw = """<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>拒绝嵌入·第二页</title>
+<h1 id="deny2">拒绝嵌入的第二页</h1><p>页内跳转的地址栏也该是对的。</p><p><a id="deny" href="/deny">回去</a></p></body>"""
+                body = raw.encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("X-Frame-Options", "DENY")
+                self.send_header("Content-Security-Policy", "frame-ancestors 'none'")
+                self.send_header("Content-Length", str(len(body)))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(body)
+                return
             body = OTHER_PAGE.encode()
         elif self.path.startswith("/page2"):
             body = PAGE2.encode()

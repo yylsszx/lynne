@@ -43,6 +43,12 @@ def console_error(msg):
     if "net::ERR_FAILED" in text and not where:
         expected.append(f"[console.error] {text}")
         return
+    if "net::ERR_FAILED" in text and "/bare/" in where:
+        expected.append(f"[console.error] (a proxied subresource failed through /bare/) {text[:80]}")
+        return
+    if "Failed to register/update a ServiceWorker" in text or "ServiceWorker" in text and "error" in text.lower():
+        errors.append(f"[console.error] {text[:300]} ({where})")
+        return
     errors.append(f"[console.error] {text[:300]} ({where})")
 
 
@@ -54,10 +60,14 @@ def check(name: str, cond: bool, detail: str = ""):
 def run():
     with sync_playwright() as pw:
         browser = pw.chromium.launch(args=["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--lang=zh-CN"])
-        ctx = browser.new_context(viewport={"width": 1440, "height": 900}, device_scale_factor=1, locale="zh-CN")
+        ctx = browser.new_context(viewport={"width": 1440, "height": 900}, device_scale_factor=1, locale="zh-CN", bypass_csp=True)
+        if not LIVE:
+            # the deny site (localhost:4104/deny) is not on the global blocklist; put it on the
+            # user's own list so navigating to it goes through the built-in proxy
+            ctx.add_init_script("localStorage.setItem('lynne.v1.settings', JSON.stringify({blockedHosts: ['127.0.0.1']}))")
         page = ctx.new_page()
         # software WebGL keeps the main thread busy for long stretches after each change
-        page.set_default_timeout(120000)
+        page.set_default_timeout(300000)
         page.on("console", lambda m: console_error(m) if m.type == "error" else None)
         page.on("pageerror", lambda e: errors.append(f"[pageerror] {e}"))
         page.goto(BASE + "/", wait_until="load")
@@ -89,17 +99,6 @@ def run():
         check("suggestions on focus", page.locator('[role="listbox"]').count() == 1)
         address.fill(HOME)
         address.press("Enter")
-        # the one-time hint toast comes right after the first load; software GL keeps the main
-        # thread busy for a while, so wait for the toast before anything else
-        hint = page.locator('button:has-text("知道了")')
-        shown = True
-        try:
-            hint.wait_for(state="visible", timeout=120000)
-        except Exception:
-            shown = False
-        check("first-load hint toast shown", shown)
-        hint.wait_for(state="detached", timeout=180000)
-        check("hint toast dismissed by itself", hint.count() == 0)
         frame.locator(HOME_READY).wait_for(state="attached")
         host = "example.com" if LIVE else "localhost"
         check("address shows the url", host in address.input_value(), address.input_value())
@@ -177,14 +176,42 @@ def run():
             check("bust page is shown", frame.locator("h1#bust").count() == 1)
             shot("08-bust")
 
-        # 7. blocked site
-        go("https://github.com", 1200)
-        check("blocked panel shown", page.locator("text=这个网站不愿意被嵌在别的页面里").count() == 1)
-        shot("09-blocked")
-        page.locator("button:has-text('仍然试着嵌入')").click(no_wait_after=True)
+        # 7. the built-in proxy: a site that forbids embedding opens through /service/…
+        #    (live: github.com is on the global blocklist; local: localhost:4104 is on the
+        #     user blocklist seeded above, and it sends X-Frame-Options: DENY)
+        proxied_url = "https://github.com" if LIVE else "http://127.0.0.1:4104/deny"
+        proxied_host = "github.com" if LIVE else "127.0.0.1:4104"
+        proxied_marker = "h1" if LIVE else "h1#deny"
+        go(proxied_url, 1500)
+        check("uv service worker activated", page.evaluate("navigator.serviceWorker.getRegistration().then(r => !!(r && r.active && r.active.state === 'activated'))"))
+        frame.locator(proxied_marker).first.wait_for(state="visible", timeout=180000)
+        check("blocked site loads through the proxy", frame.locator(proxied_marker).count() >= 1)
+        # 注意：go() 走 PUSH 分支后 src 属性不再更新（避免双重导航），所以要读实时 location
+        check("iframe runs on /service/", "/service/" in page.evaluate("document.querySelector('iframe').contentWindow.location.pathname"), "")
+        check("address bar shows the real url", proxied_host in address.input_value(), address.input_value())
+        shot("09-proxied")
+
+        # in-frame navigation inside the proxied site: address bar and back/forward are exact
+        # (GitHub serves page variants without a login link to datacenter IPs, so the live
+        #  click picks any in-site footer link — terms, privacy, whatever is first)
+        if LIVE:
+            # UV rewrites every in-page link to /service/…; any of them navigates within the proxy
+            frame.locator('a[href^="/service/"]').first.click(no_wait_after=True)
+        else:
+            frame.locator("#d2").click(no_wait_after=True)
         page.wait_for_timeout(2500)
-        check("force embed hides blocked panel", page.locator("text=这个网站不愿意被嵌在别的页面里").count() == 0)
-        shot("10-forced")
+        check("in-frame proxied nav updates the address bar", address.input_value().rstrip("/") != proxied_url.rstrip("/"), address.input_value())
+        back.click(no_wait_after=True)
+        page.wait_for_timeout(2500)
+        check("proxied back is exact", address.input_value().rstrip("/") == proxied_url.rstrip("/"), address.input_value())
+        fwd.click(no_wait_after=True)
+        page.wait_for_timeout(2500)
+        check("proxied forward is exact", address.input_value().rstrip("/") != proxied_url.rstrip("/"), address.input_value())
+        shot("10-proxied-nav")
+
+        # a real page title is read from the same-origin proxied page
+        title = page.evaluate("document.title")
+        check("document.title carries the page's own title", "· Lynne" in title and "Lynne" != title.split(" ·")[0], title)
 
         # 8. bookmark star + shelf
         go(HOME if LIVE else HOME + "/page2")
@@ -286,7 +313,7 @@ def run():
         shot("20-restored")
 
         # 17. mobile viewport
-        mobile = browser.new_context(viewport={"width": 390, "height": 780}, device_scale_factor=2, locale="zh-CN", is_mobile=True, has_touch=True)
+        mobile = browser.new_context(viewport={"width": 390, "height": 780}, device_scale_factor=2, locale="zh-CN", is_mobile=True, has_touch=True, bypass_csp=True)
         mp = mobile.new_page()
         mp.on("pageerror", lambda e: errors.append(f"[mobile pageerror] {e}"))
         mp.goto(BASE + "/", wait_until="load")

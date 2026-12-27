@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { GlassSurfaceProvider } from '@/components/liquid-glass/glass-surface'
 import { GlassToaster, toast } from '@/components/liquid-glass/glass-toast'
 import { setGlassTempo } from '@/components/liquid-glass'
@@ -19,14 +19,14 @@ export default function App() {
   const { state, activeTab } = browser
   const url = activeTab ? currentUrl(activeTab) : null
   const activeId = activeTab?.id ?? null
-  const hintShown = useRef(false)
 
   useEffect(() => {
     setGlassTempo(settings.tempo)
   }, [settings.tempo])
 
   useEffect(() => {
-    const title = activeTab?.kind === 'web' && url ? `${titleForUrl(url)} · Lynne` : 'Lynne'
+    const name = activeTab?.kind === 'web' ? (activeTab.title?.trim() || titleForUrl(url)) : null
+    const title = name ? `${name} · Lynne` : 'Lynne'
     if (document.title !== title) document.title = title
   }, [activeTab, url])
 
@@ -53,19 +53,6 @@ export default function App() {
   }, [activeId, browser])
 
   const toggleShelf = useCallback(() => data.setSettings((s) => ({ ...s, showShelf: !s.showShelf })), [data])
-
-  // 第一次成功载入网页后，提醒一下"拒绝连接"是怎么回事（只提醒一次）
-  useEffect(() => {
-    if (hintShown.current || settings.hintSeen) return
-    if (activeTab?.kind !== 'web' || activeTab.loading || activeTab.blocked || !activeTab.initialUrl) return
-    hintShown.current = true
-    const id = toast('页面显示"拒绝了连接请求"？', {
-      description: '那是网站禁止被嵌入。点地址栏右侧的 ↗ 可以在新窗口打开它。',
-      duration: 12000,
-      action: { label: '知道了', onAction: () => data.setSettings((s) => ({ ...s, hintSeen: true })) },
-    })
-    return () => toast.dismiss?.(id)
-  }, [activeTab, settings.hintSeen, data])
 
   useShortcuts((e) => {
     const mod = e.ctrlKey || e.metaKey

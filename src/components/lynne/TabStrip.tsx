@@ -19,7 +19,8 @@ export const INTERNAL_TITLES: Record<Exclude<Tab['kind'], 'web'>, string> = {
 }
 
 export function tabTitle(tab: Tab): string {
-  return tab.kind === 'web' ? titleForUrl(currentUrl(tab)) : INTERNAL_TITLES[tab.kind]
+  if (tab.kind === 'web') return tab.title?.trim() || titleForUrl(currentUrl(tab))
+  return INTERNAL_TITLES[tab.kind]
 }
 
 interface Props {

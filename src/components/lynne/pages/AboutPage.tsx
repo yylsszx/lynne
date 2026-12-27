@@ -32,6 +32,7 @@ export function AboutPage({ onOpen }: { onOpen: (kind: 'start' | 'history' | 'bo
             <li>书签栏、书签管理、历史记录搜索、开始页的快捷方式和时钟。</li>
             <li>页面缩放 50%–200%，四张壁纸，三种玻璃质感。</li>
             <li>网页在沙箱里载入：可以正常使用，但无法把 Lynne 顶层页面带走。</li>
+            <li><strong>内置代理</strong>：知乎、GitHub、必应这些禁止被嵌入的网站，经 Lynne 自带的 Ultraviolet + Cloudflare 代理正常显示，地址栏、标题、后退/前进都和真浏览器一样。</li>
           </ul>
         </section>
 
@@ -66,6 +67,7 @@ export function AboutPage({ onOpen }: { onOpen: (kind: 'start' | 'history' | 'bo
           <h2 className="font-display text-xs tracking-[0.3em] text-ink-400 uppercase">制作</h2>
           <p className="mt-3 text-sm leading-relaxed text-ink-700">
             React 19 · Tailwind CSS 4 · Vite · Liquid Glass UI（MIT）· UI SDK · Lucide 图标。
+            内置代理：Ultraviolet（AGPL-3.0，源文件原样引入）+ bare-as-module3（LGPL-3.0）+ bare-mux（MIT）。
           </p>
           <button type="button" onClick={() => onOpen('settings')} className="mt-3 text-sm text-peach-500 underline decoration-dotted underline-offset-4 hover:text-peach-400">
             去设置里换一张壁纸

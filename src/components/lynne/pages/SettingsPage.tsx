@@ -57,11 +57,11 @@ export function SettingsPage({ data, toast, onHome }: Props) {
       data.clearHistory()
       toast('历史记录已清空')
     } else if (confirm === 'reset') {
-      setSettings((s) => ({ ...s, engineId: 'baidu', customEngineName: '', customEngineUrl: '', wallpaper: 'sunrise', surface: 'hybrid', tempo: 'default', showShelf: true, restoreSession: true, blockKnown: true, allowedHosts: [], blockedHosts: [], hintSeen: false }))
+      setSettings((s) => ({ ...s, engineId: 'baidu', customEngineName: '', customEngineUrl: '', wallpaper: 'sunrise', surface: 'hybrid', tempo: 'default', showShelf: true, restoreSession: true, blockKnown: true, useProxy: true, allowedHosts: [], blockedHosts: [], hintSeen: false }))
       toast('设置已恢复默认')
     } else if (confirm === 'all') {
       data.clearHistory()
-      setSettings((s) => ({ ...s, engineId: 'baidu', customEngineName: '', customEngineUrl: '', wallpaper: 'sunrise', surface: 'hybrid', tempo: 'default', showShelf: true, restoreSession: true, blockKnown: true, allowedHosts: [], blockedHosts: [], hintSeen: false }))
+      setSettings((s) => ({ ...s, engineId: 'baidu', customEngineName: '', customEngineUrl: '', wallpaper: 'sunrise', surface: 'hybrid', tempo: 'default', showShelf: true, restoreSession: true, blockKnown: true, useProxy: true, allowedHosts: [], blockedHosts: [], hintSeen: false }))
       localStorage.removeItem('lynne.v1.session')
       toast('全部数据已清除', { description: '书签和快捷方式保留，其它数据已回到初始状态。' })
     }
@@ -136,8 +136,11 @@ export function SettingsPage({ data, toast, onHome }: Props) {
           </Row>
         </Group>
 
-        <Group title="嵌入与拦截">
-          <Row label="拦住已知禁止嵌入的网站" description="这些网站会显示一张说明页，而不是浏览器那张「拒绝连接」报错。">
+        <Group title="嵌入与代理">
+          <Row label="用内置代理打开禁止嵌入的网站" description="知乎、GitHub、必应这类网站用响应头禁止被嵌入。开启后它们会经 Lynne 自带的代理（跑在你的 Cloudflare 账号里）转一道，正常显示在页面框里，地址和标题也能读到。">
+            <Switch label="" checked={settings.useProxy} onChange={(v) => set({ useProxy: v })} color="#e2856a" />
+          </Row>
+          <Row label="拦住已知禁止嵌入的网站" description="代理关闭时生效：这些网站会显示一张说明页，而不是浏览器那张「拒绝连接」报错。">
             <Switch label="" checked={settings.blockKnown} onChange={(v) => set({ blockKnown: v })} color="#e2856a" />
           </Row>
           <div className="px-4 pt-2 pb-3">
@@ -197,7 +200,7 @@ export function SettingsPage({ data, toast, onHome }: Props) {
               清除
             </GlassButton>
           </Row>
-          <Row label="恢复默认设置" description="设置回到初始状态，书签和快捷方式保留。">
+          <Row label="恢复默认设置" description="设置回到初始状态（内置代理默认开启），书签和快捷方式保留。">
             <GlassButton size="md" material="tinted" className="bg-cream-100 text-ink-700" icon={<RotateCcw />} onClick={() => setConfirm('reset')}>
               恢复
             </GlassButton>
