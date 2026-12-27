@@ -1,0 +1,21 @@
+# Cloudflare Pages 的响应头（文件放在 dist/ 根目录）
+#
+# index.html 不缓存，带哈希的资源长期缓存
+/
+  Cache-Control: no-cache
+
+/index.html
+  Cache-Control: no-cache
+
+/assets/*
+  Cache-Control: public, max-age=31536000, immutable
+
+/*
+  X-Content-Type-Options: nosniff
+  # 地址栏发起的访问不带 Referer（像在浏览器地址栏里输入网址一样）
+  Referrer-Policy: no-referrer
+  Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=()
+  # Lynne 自己不希望被别的网站嵌入
+  X-Frame-Options: SAMEORIGIN
+  # 网页显示在 iframe 里，所以 frame-src *；玻璃引擎会用自己的 CORS 副本读取图标图片，所以 img-src/connect-src 放开
+  Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src * data: blob:; font-src 'self' data:; connect-src *; frame-src *; child-src *; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'

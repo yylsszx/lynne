@@ -1,0 +1,289 @@
+"""End-to-end flow of Lynne in headless Chromium, against the local test sites (tests/site.py).
+
+python3 tests/flow.py <base_url> <out_dir>
+
+Every step screenshots and asserts something; console errors and page errors are collected and
+printed at the end (a screenshot must never hide a broken page).
+"""
+import json
+import sys
+from playwright.sync_api import sync_playwright
+
+BASE = sys.argv[1].rstrip("/")
+OUT = sys.argv[2].rstrip("/")
+HOME = "http://localhost:4103"
+OTHER = "http://localhost:4104"
+
+errors: list[str] = []
+expected: list[str] = []
+steps: list[tuple[str, bool, str]] = []
+
+
+def console_error(msg):
+    """Expected noise is kept apart from real errors:
+    - the glass engine asks for a CORS copy of cross-origin favicons (baidu, taobao…) and leaves
+      them out when the server refuses (documented behaviour of Liquid Glass UI);
+    - the frame-buster test page trying to navigate the top window, which the sandbox blocks."""
+    where = msg.location or ""
+    text = msg.text
+    if "favicon.ico" in where or "favicon.ico" in text:
+        expected.append(f"[console.error] {text[:120]} ({where})")
+        return
+    if "allow-top-navigation" in text:
+        expected.append(f"[console.error] (sandbox blocked a top navigation) {text[:80]}")
+        return
+    if "net::ERR_FAILED" in text and not where:
+        expected.append(f"[console.error] {text}")
+        return
+    errors.append(f"[console.error] {text[:300]} ({where})")
+
+
+def check(name: str, cond: bool, detail: str = ""):
+    steps.append((name, bool(cond), detail))
+    print(("PASS " if cond else "FAIL ") + name + (f"  [{detail}]" if detail else ""))
+
+
+def run():
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(args=["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--lang=zh-CN"])
+        ctx = browser.new_context(viewport={"width": 1440, "height": 900}, device_scale_factor=1, locale="zh-CN")
+        page = ctx.new_page()
+        # software WebGL keeps the main thread busy for long stretches after each change
+        page.set_default_timeout(120000)
+        page.on("console", lambda m: console_error(m) if m.type == "error" else None)
+        page.on("pageerror", lambda e: errors.append(f"[pageerror] {e}"))
+        page.goto(BASE + "/", wait_until="load")
+        page.wait_for_timeout(6000)
+
+        def shot(name):
+            page.screenshot(path=f"{OUT}/{name}.png", timeout=180000)
+
+        address = page.locator('input[aria-label="地址栏"]')
+        tabs = page.locator('[role="tab"]')
+        frame = page.frame_locator("iframe").first
+        back = page.locator('button[aria-label="后退"]')
+        fwd = page.locator('button[aria-label="前进"]')
+
+        def go(raw: str, wait=2000):
+            address.click(no_wait_after=True)
+            address.fill(raw)
+            address.press("Enter")
+            page.wait_for_timeout(wait)
+
+        # 1. start page
+        check("start page greeting", page.locator("text=今天想看点什么").count() > 0)
+        check("dial tiles", page.locator('[aria-label^="打开 "]').count() >= 8, str(page.locator('[aria-label^="打开 "]').count()))
+        shot("01-start")
+
+        # 2. address bar: focus shows suggestions, typing a URL, Enter
+        address.click(no_wait_after=True)
+        page.wait_for_timeout(400)
+        check("suggestions on focus", page.locator('[role="listbox"]').count() == 1)
+        address.fill("localhost:4103")
+        address.press("Enter")
+        # the one-time hint toast comes right after the first load; software GL keeps the main
+        # thread busy for a while, so wait for the toast before anything else
+        hint = page.locator('button:has-text("知道了")')
+        hint.wait_for(state="visible", timeout=120000)
+        check("first-load hint toast shown", hint.count() == 1)
+        hint.wait_for(state="detached", timeout=180000)
+        page.wait_for_timeout(1500)
+        check("localhost without scheme opens over http", "localhost:4103" in address.input_value(), address.input_value())
+        check("home page in iframe", frame.locator("#home").count() == 1)
+        check("tab title is host", "localhost" in tabs.first.inner_text(), tabs.first.inner_text().replace("\n", " "))
+        check("document.title updated", "localhost · Lynne" in page.title(), page.title())
+        check("back disabled on first entry", back.is_disabled())
+        shot("03-home")
+        check("hint toast dismissed by itself", hint.count() == 0)
+
+        # 3. in-frame navigation -> implicit entry -> back through joint history
+        frame.locator("#p2").click(no_wait_after=True)
+        frame.locator("h1#p2").wait_for(state="attached")
+        check("in-frame nav shows page2", frame.locator("h1#p2").count() == 1)
+        check("in-frame nav kept Lynne", page.url.rstrip("/") == BASE, page.url)
+        check("address keeps last known url after in-frame nav", "localhost:4103" in address.input_value(), address.input_value())
+        check("back enabled after in-frame nav", not back.is_disabled())
+        shot("04-implicit")
+        back.click(no_wait_after=True)
+        frame.locator("h1#home").wait_for(state="attached")
+        check("back (joint history) returned home", frame.locator("h1#home").count() == 1)
+        check("forward disabled after an implicit back (unknown url)", fwd.is_disabled())
+        # explicit to page2, then implicit to page3, then back twice
+        go(HOME + "/page2")
+        frame.locator("h1#p2").wait_for(state="attached")
+        check("explicit navigation to page2", frame.locator("h1#p2").count() == 1)
+        frame.locator("#p3").click(no_wait_after=True)
+        frame.locator("h1#p3").wait_for(state="attached")
+        check("implicit to page3", frame.locator("h1#p3").count() == 1)
+        back.click(no_wait_after=True)
+        frame.locator("h1#p2").wait_for(state="attached")
+        page.wait_for_timeout(800)
+        check("back from page3 to page2 (joint)", frame.locator("h1#p2").count() == 1)
+        back.click(no_wait_after=True)
+        frame.locator("h1#home").wait_for(state="attached")
+        page.wait_for_timeout(800)
+        check("back from page2 to home (replace)", frame.locator("h1#home").count() == 1)
+        check("forward enabled (known url ahead)", not fwd.is_disabled())
+        fwd.click(no_wait_after=True)
+        frame.locator("h1#p2").wait_for(state="attached")
+        page.wait_for_timeout(800)
+        check("forward to page2", frame.locator("h1#p2").count() == 1)
+        shot("05-history-nav")
+
+        # 4. cross-site in-frame navigation
+        go(HOME + "/")
+        frame.locator("#other").click(no_wait_after=True)
+        frame.locator("h1#other").wait_for(state="attached")
+        check("cross-site page shows in iframe", frame.locator("h1#other").count() == 1)
+        back.click(no_wait_after=True)
+        frame.locator("h1#home").wait_for(state="attached")
+        page.wait_for_timeout(800)
+        check("back from the other site", frame.locator("h1#home").count() == 1)
+
+        # 5. slow page: loading bar, stop, reload
+        # (an in-frame link click gives the parent no "navigation started" signal, so the
+        # loading bar only covers navigations Lynne starts itself)
+        go(HOME + "/slow", 500)
+        check("loading bar visible", page.locator(".loading-bar").count() == 1)
+        check("stop button shown while loading", page.locator('button[aria-label="停止载入"]').count() == 1)
+        page.keyboard.press("Escape")
+        page.locator("text=已停止载入").wait_for(state="visible")
+        check("stopped panel after Esc", page.locator("text=已停止载入").count() == 1)
+        check("loading bar gone after stop", page.locator(".loading-bar").count() == 0)
+        shot("07-stopped")
+        # the toolbar's reload button is back (no longer loading)
+        check("reload button back after stop", page.locator('button[aria-label="重新载入"]').count() == 1)
+        go(HOME + "/page3")
+        frame.locator("h1#p3").wait_for(state="attached")
+        check("navigation works again after a stop", frame.locator("h1#p3").count() == 1)
+
+        # 6. frame busting is stopped by the sandbox
+        go(HOME + "/bust")
+        check("frame buster did not take over", page.url.rstrip("/") == BASE, page.url)
+        check("bust page is shown", frame.locator("h1#bust").count() == 1)
+        shot("08-bust")
+
+        # 7. blocked site
+        go("https://github.com", 1200)
+        check("blocked panel shown", page.locator("text=这个网站不愿意被嵌在别的页面里").count() == 1)
+        shot("09-blocked")
+        page.locator("button:has-text('仍然试着嵌入')").click(no_wait_after=True)
+        page.wait_for_timeout(2500)
+        check("force embed hides blocked panel", page.locator("text=这个网站不愿意被嵌在别的页面里").count() == 0)
+        shot("10-forced")
+
+        # 8. bookmark star + shelf
+        go(HOME + "/page2")
+        page.locator('button[aria-label="收藏此页"]').click(no_wait_after=True)
+        page.wait_for_timeout(600)
+        check("bookmark added to shelf", page.locator('[aria-label="书签栏"]').locator("text=localhost").count() == 1)
+        shot("11-bookmarked")
+
+        # 9. zoom
+        page.keyboard.press("Control+=")
+        page.wait_for_timeout(400)
+        w = page.locator("iframe").first.get_attribute("style") or ""
+        check("zoom in scales the iframe", "scale(1.1)" in w, w)
+        page.keyboard.press("Control+0")
+        page.wait_for_timeout(300)
+
+        # 10. tabs
+        page.locator('button[aria-label="新标签页"]').first.click(no_wait_after=True)
+        page.wait_for_timeout(800)
+        check("two tabs", tabs.count() == 2, str(tabs.count()))
+        check("new tab is the start page", page.locator("text=今天想看点什么").count() == 1)
+        shot("12-two-tabs")
+        tabs.nth(0).click(no_wait_after=True)
+        page.wait_for_timeout(700)
+        check("switched back to first tab (page2 kept)", frame.locator("h1#p2").count() == 1)
+        tabs.nth(1).hover()
+        page.wait_for_timeout(200)
+        tabs.nth(1).locator('button[aria-label^="关闭"]').click(no_wait_after=True)
+        page.wait_for_timeout(600)
+        check("tab closed", tabs.count() == 1, str(tabs.count()))
+
+        # 11. menu -> history
+        page.locator('button[aria-label="Lynne 菜单"]').click(no_wait_after=True)
+        page.wait_for_timeout(1200)
+        check("menu open", page.locator('[role="menu"]').count() >= 1)
+        shot("13-menu")
+        page.locator('[role="menuitem"]:has-text("历史记录")').click(no_wait_after=True)
+        page.wait_for_timeout(1000)
+        check("history page", page.locator("h1:has-text('历史记录')").count() == 1)
+        shot("14-history")
+        check("history has entries", page.locator('button[title^="http"]').count() >= 3, str(page.locator('button[title^="http"]').count()))
+
+        # 12. settings
+        page.locator('button[aria-label="Lynne 菜单"]').click(no_wait_after=True)
+        page.wait_for_timeout(800)
+        page.locator('[role="menuitem"]:has-text("设置")').click(no_wait_after=True)
+        page.wait_for_timeout(1000)
+        check("settings page", page.locator("h1:has-text('设置')").count() == 1)
+        shot("15-settings")
+        page.locator('[role="radio"]:has-text("黄昏")').first.click(no_wait_after=True)
+        page.wait_for_timeout(800)
+        shot("16-settings-dusk")
+        page.locator('[role="radio"]:has-text("清透")').first.click(no_wait_after=True)
+        page.wait_for_timeout(800)
+        shot("17-settings-liquid")
+        page.locator('[role="radio"]:has-text("混合")').first.click(no_wait_after=True)
+        page.locator('[role="radio"]:has-text("晨光")').first.click(no_wait_after=True)
+        page.wait_for_timeout(500)
+
+        # 13. about
+        page.locator('button[aria-label="Lynne 菜单"]').click(no_wait_after=True)
+        page.wait_for_timeout(800)
+        page.locator('[role="menuitem"]:has-text("关于 Lynne")').click(no_wait_after=True)
+        page.wait_for_timeout(1000)
+        check("about page", page.locator("text=它做不到什么").count() == 1)
+        shot("18-about")
+
+        # 14. shortcuts
+        page.keyboard.press("Alt+t")
+        page.wait_for_timeout(600)
+        n_after_alt_t = tabs.count()
+        check("Alt+T opens a tab", n_after_alt_t == 2, str(n_after_alt_t))
+        page.keyboard.press("Alt+w")
+        page.wait_for_timeout(600)
+        check("Alt+W closes the tab", tabs.count() == 1, str(tabs.count()))
+        page.keyboard.press("Control+l")
+        page.wait_for_timeout(300)
+        check("Ctrl+L focuses address bar", page.evaluate("document.activeElement && document.activeElement.getAttribute('aria-label')") == "地址栏")
+        page.keyboard.press("Escape")
+        page.wait_for_timeout(300)
+
+        # 15. open from history into the tab, then F5
+        page.keyboard.press("Control+h")
+        page.wait_for_timeout(800)
+        check("Ctrl+H opens history", page.locator("h1:has-text('历史记录')").count() == 1)
+        page.locator('button[title^="http"]').first.click(no_wait_after=True)
+        page.wait_for_timeout(1500)
+        page.keyboard.press("F5")
+        page.wait_for_timeout(2000)
+        check("F5 reloads without leaving Lynne", page.url.rstrip("/") == BASE, page.url)
+        shot("19-after-reload")
+
+        # 16. session persistence
+        page.reload(wait_until="load")
+        page.wait_for_timeout(2500)
+        first = tabs.first.inner_text().replace("\n", " ")
+        check("session restored the web tab", tabs.count() == 1 and "localhost" in first, first)
+        shot("20-restored")
+
+        # 17. mobile viewport
+        mobile = browser.new_context(viewport={"width": 390, "height": 780}, device_scale_factor=2, locale="zh-CN", is_mobile=True, has_touch=True)
+        mp = mobile.new_page()
+        mp.on("pageerror", lambda e: errors.append(f"[mobile pageerror] {e}"))
+        mp.goto(BASE + "/", wait_until="load")
+        mp.wait_for_timeout(2500)
+        mp.set_default_timeout(120000)
+        mp.screenshot(path=f"{OUT}/21-mobile.png", timeout=180000)
+        mobile.close()
+
+        browser.close()
+
+
+run()
+failed = [s for s in steps if not s[1]]
+print(json.dumps({"steps": len(steps), "failed": len(failed), "errors": errors[:20], "expected_console_noise": len(expected)}, ensure_ascii=False, indent=1))
+sys.exit(1 if failed or errors else 0)
